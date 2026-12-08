@@ -158,11 +158,19 @@ button,input,select,textarea{font:inherit;color:inherit}
 .sec{display:grid;gap:16px}
 .io textarea{width:100%;min-height:160px;font:13px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:6px;padding:10px;background:var(--bg)}
 .prev{max-width:220px;border-radius:6px;display:block}
+.files{display:grid;grid-template-columns:1fr 1fr;gap:8px}.files .btn{padding:0 10px;font-size:15px}.files #fnew{grid-column:span 2}
+.fmsg{font-size:14px;color:var(--mut);margin:8px 0 14px;min-height:21px}.fmsg button{border:0;background:none;color:var(--red);font-weight:600;cursor:pointer;padding:0;text-decoration:underline}
 </style>
 <section class="view" id="v-editor">
   <div class="ed">
     <div class="card">
       <label class="fld ttl"><span>Název kvízu</span><input id="qtitle" type="text"></label>
+      <div class="files">
+        <button class="btn" id="fsave">Uložit soubor</button>
+        <button class="btn" id="fopen">Načíst soubor</button><input type="file" id="fload" accept=".json,application/json" hidden>
+        <button class="btn" id="fnew">Nový prázdný kvíz</button>
+      </div>
+      <p class="fmsg" id="fmsg" aria-live="polite"></p>
       <ul class="ql" id="qlist"></ul>
       <div class="row"><button class="btn pri" id="addq">Přidat otázku</button></div>
       <details class="io" style="margin-top:18px">
@@ -507,10 +515,38 @@ $('#qform').addEventListener('click',e=>{const b=e.target.closest('[data-act]');
   changed(1)});
 $('#exp').onclick=async()=>{const t=JSON.stringify(quiz,null,1);$('#json').value=t;
   try{await navigator.clipboard.writeText(t);$('#iomsg').textContent='Zkopírováno do schránky.'}catch(e){$('#iomsg').textContent='Data jsou v poli výše – označte a zkopírujte je.'}};
-$('#imp').onclick=()=>{try{const d=JSON.parse($('#json').value);if(!Array.isArray(d.questions))throw 0;
-  quiz={title:String(d.title||'Kvíz'),url:String(d.url||''),questions:d.questions.map(q=>({...blank(),type:TYPES[q.type]?q.type:'choice',text:String(q.text||''),time:+q.time||20,points:q.points==null?1000:+q.points,img:typeof q.img==='string'&&q.img.startsWith('data:image/')?q.img:'',answers:(q.answers||[]).slice(0,4).map(a=>({t:String(a.t||''),ok:!!a.ok}))}))};
-  sel=0;changed(1);$('#iomsg').textContent='Importováno: '+quiz.questions.length+' otázek.'}catch(e){$('#iomsg').textContent='Data se nepodařilo načíst – zkontrolujte formát JSON.'}};
-$('#smp').onclick=()=>{quiz=clone(SAMPLE);sel=0;renderEditor();save();restart();$('#iomsg').textContent='Ukázkový kvíz obnoven.'};
+function normalize(d){
+  if(!d||!Array.isArray(d.questions))throw 0;
+  return{title:String(d.title||'Kvíz'),url:String(d.url||''),questions:d.questions.map(q=>{
+    const type=TYPES[q.type]?q.type:'choice';
+    let answers=(Array.isArray(q.answers)?q.answers:[]).slice(0,4).map(a=>({t:String(a?.t??''),ok:!!a?.ok}));
+    if(type==='tf'||answers.length<2)answers=type==='tf'?[{t:'Pravda',ok:answers[0]?.ok!==false},{t:'Nepravda',ok:answers[0]?.ok===false}]:blank().answers;
+    return{type,text:String(q.text||''),time:[10,15,20,30,45,60].includes(+q.time)?+q.time:20,points:type==='poll'?0:([0,1000,2000].includes(+q.points)?+q.points:1000),
+      img:typeof q.img==='string'&&/^data:image\/(png|jpe?g|webp|gif);/.test(q.img)?q.img:'',answers}})};
+}
+let undoQuiz=null;
+function msg(text,undo){const m=$('#fmsg');m.textContent=text;
+  if(undo){undoQuiz=undo;const b=document.createElement('button');b.textContent='Vrátit zpět';b.onclick=()=>{loadQuiz(undoQuiz,'Předchozí kvíz obnoven.',false)};m.append(' ',b)}}
+function loadQuiz(q,text,withUndo=true){const prev=clone(quiz);if(!q.url)q.url=quiz.url;quiz=q;sel=0;save();renderEditor();restart();msg(text,withUndo?prev:null)}
+const slug=s=>(s||'kviz').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,40)||'kviz';
+$('#fsave').onclick=()=>{
+  const d=new Date(),stamp=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const name='kviz-'+slug(quiz.title)+'-'+stamp+'.json';
+  try{const url=URL.createObjectURL(new Blob([JSON.stringify(quiz,null,1)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+    msg('Uloženo jako '+name+' (složka Stažené soubory).')}
+  catch(e){msg('Soubor se nepodařilo uložit. Použijte Nastavení → Zkopírovat.')}};
+$('#fopen').onclick=()=>$('#fload').click();
+$('#fload').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  const r=new FileReader();
+  r.onload=()=>{try{const q=normalize(JSON.parse(r.result));loadQuiz(q,'Načten kvíz „'+q.title+'“ – '+q.questions.length+' otázek.')}
+    catch(err){msg('Tento soubor nejde načíst. Vyberte soubor uložený tlačítkem „Uložit soubor“.')}};
+  r.onerror=()=>msg('Soubor se nepodařilo přečíst.');r.readAsText(f)};
+$('#fnew').onclick=e=>{const b=e.currentTarget;
+  if(b.dataset.c!=='1'){b.dataset.c='1';b.textContent='Opravdu začít nový? Klikněte znovu';setTimeout(()=>{b.dataset.c='';b.textContent='Nový prázdný kvíz'},4000);return}
+  b.dataset.c='';b.textContent='Nový prázdný kvíz';loadQuiz({title:'Nový kvíz',url:quiz.url,questions:[blank()]},'Založen nový kvíz.')};
+$('#imp').onclick=()=>{try{const q=normalize(JSON.parse($('#json').value));loadQuiz(q,'Importováno: '+q.questions.length+' otázek.');$('#iomsg').textContent='Importováno.'}catch(e){$('#iomsg').textContent='Data se nepodařilo načíst – zkontrolujte formát JSON.'}};
+$('#smp').onclick=()=>{loadQuiz(clone(SAMPLE),'Ukázkový kvíz obnoven.');$('#iomsg').textContent=''};
 
 /* ---------- ovládání a pohledy ---------- */
 $('#next').onclick=next;$('#bots').onclick=toggleBots;$('#reset').onclick=restart;
